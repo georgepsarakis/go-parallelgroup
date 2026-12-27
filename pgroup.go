@@ -29,9 +29,7 @@ func WithFailFast(b bool) Option {
 }
 
 type ParallelMap[T any, R any] struct {
-	opts       Options
-	collection []T
-	results    []R
+	opts Options
 }
 
 func (p ParallelMap[T, R]) Concurrency() int {
