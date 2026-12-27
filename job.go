@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"math"
 	"slices"
 
 	"golang.org/x/sync/errgroup"
@@ -73,11 +74,24 @@ func (grp Group[T, R]) Jobs(input []T, onComplete func(job Job[T, R])) []Job[T, 
 	return jobs
 }
 
-func (grp Group[T, R]) enumeratedChunks(input []T) iter.Seq2[int, []T] {
-	chunkSize := len(input) / grp.concurrency
-	if chunkSize < 1 {
-		chunkSize = 1
+func (grp Group[T, R]) TotalChunks(inputSize int) int {
+	chunkSize := grp.chunkSize(inputSize)
+	if inputSize%chunkSize == 0 {
+		return inputSize / chunkSize
 	}
+	return 1 + inputSize/chunkSize
+}
+
+func (grp Group[T, R]) chunkSize(inputSize int) int {
+	c := int(math.Ceil(float64(inputSize) / float64(grp.concurrency)))
+	if c < 1 {
+		c = 1
+	}
+	return c
+}
+
+func (grp Group[T, R]) enumeratedChunks(input []T) iter.Seq2[int, []T] {
+	chunkSize := grp.chunkSize(len(input))
 	return func(yield func(int, []T) bool) {
 		chunkIndex := 0
 		for chunk := range slices.Chunk(input, chunkSize) {

@@ -92,7 +92,8 @@ func (p ParallelMap[T, R]) runGroup(ctx context.Context, input []T, fn MapTransf
 	grp := NewGroup[T, R](ctx, p.Concurrency())
 	grp.FailFast = p.opts.failFast
 
-	ch, jobCapacity := p.newPublisher()
+	// TODO: improve how total job count is passed to the channel buffer size
+	ch, jobCapacity := p.newPublisher(grp.TotalChunks(len(input)))
 
 	jobs := grp.Jobs(input, func(job Job[T, R]) {
 		ch <- job
@@ -116,8 +117,8 @@ func (p ParallelMap[T, R]) runGroup(ctx context.Context, input []T, fn MapTransf
 	}
 }
 
-func (p ParallelMap[T, R]) newPublisher() (chan Job[T, R], int) {
-	bufferLength := p.Concurrency() + 1
+func (p ParallelMap[T, R]) newPublisher(jobCount int) (chan Job[T, R], int) {
+	bufferLength := jobCount
 	return make(chan Job[T, R], bufferLength), bufferLength
 }
 

@@ -50,6 +50,29 @@ func TestParallelMap_Map(t *testing.T) {
 			},
 		},
 		{
+			name: "hash strings with SHA1 - concurrency=3 - uneven chunks",
+			p:    NewParallelMap[string, string](WithConcurrency(3)),
+			args: args[string, string]{
+				ctx:   context.Background(),
+				input: []string{"a", "b", "c", "d", "e"},
+				fn: func(s string) (string, error) {
+					h := sha1.New()
+					_, err := io.WriteString(h, s)
+					if err != nil {
+						return "", err
+					}
+					return fmt.Sprintf("%x", h.Sum(nil)), nil
+				},
+			},
+			want: []string{
+				"86f7e437faa5a7fce15d1ddcb9eaeaea377667b8",
+				"e9d71f5ee7c92d6dc9e92ffdad17b8bd49418f98",
+				"84a516841ba77a5b4648de2cd0dfcb30ea46dbb4",
+				"3c363836cf4e16666669a25da280a1865c2d2874",
+				"58e6b3a414a1e090dfc6029add0f3555ccba127f",
+			},
+		},
+		{
 			name: "hash strings with SHA1 - concurrency=1",
 			p:    NewParallelMap[string, string](WithConcurrency(1)),
 			args: args[string, string]{
