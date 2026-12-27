@@ -63,11 +63,10 @@ func NewGroup[T any, R any](ctx context.Context, concurrency int) Group[T, R] {
 	return grp
 }
 
-func (grp Group[T, R]) Jobs(input []T, onComplete func(job Job[T, R])) []Job[T, R] {
+func (grp Group[T, R]) Jobs(input []T) []Job[T, R] {
 	jobs := make([]Job[T, R], 0, grp.concurrency)
 	for i, c := range grp.enumeratedChunks(input) {
 		j := NewJob[T, R](i, c)
-		j.OnComplete = onComplete
 		j.FailFast = grp.FailFast
 		jobs = append(jobs, j)
 	}
@@ -105,20 +104,29 @@ func (grp Group[T, R]) enumeratedChunks(input []T) iter.Seq2[int, []T] {
 
 type JobExecutor[T any, R any] func(ctx context.Context, job Job[T, R]) (Job[T, R], error)
 
-func (grp Group[T, R]) All(jobs []Job[T, R], exec JobExecutor[T, R]) error {
+func (grp Group[T, R]) All(input []T, exec JobExecutor[T, R]) ([]Job[T, R], error) {
+	jobs := grp.Jobs(input)
+	ch := make(chan Job[T, R], len(jobs))
 	for _, job := range jobs {
 		grp.Go(func() error {
 			j, err := exec(grp.groupCtx, job)
 			if err != nil {
 				return err
 			}
-			if cb := job.OnComplete; cb != nil {
-				cb(j)
-			}
+			ch <- j
 			return nil
 		})
 	}
-	return grp.Wait()
+	err := grp.Wait()
+	if err != nil {
+		return nil, err
+	}
+	close(ch)
+	orderedJobs := make([]Job[T, R], 0, len(jobs))
+	for j := range ch {
+		orderedJobs = append(orderedJobs, j)
+	}
+	return grp.Ordered(orderedJobs), nil
 }
 
 func (grp Group[T, R]) Ordered(processedJobs []Job[T, R]) []Job[T, R] {

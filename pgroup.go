@@ -92,34 +92,16 @@ func (p ParallelMap[T, R]) runGroup(ctx context.Context, input []T, fn MapTransf
 	grp := NewGroup[T, R](ctx, p.Concurrency())
 	grp.FailFast = p.opts.failFast
 
-	// TODO: improve how total job count is passed to the channel buffer size
-	ch, jobCapacity := p.newPublisher(grp.TotalChunks(len(input)))
-
-	jobs := grp.Jobs(input, func(job Job[T, R]) {
-		ch <- job
-	})
-	err := grp.All(jobs, func(ctx context.Context, job Job[T, R]) (Job[T, R], error) {
+	orderedJobs, err := grp.All(input, func(ctx context.Context, job Job[T, R]) (Job[T, R], error) {
 		return p.executor(ctx, job, fn)
 	})
-	close(ch)
-
-	orderedJobs := make([]Job[T, R], 0, jobCapacity)
-	for j := range ch {
-		orderedJobs = append(orderedJobs, j)
-	}
-	orderedJobs = grp.Ordered(orderedJobs)
 	return groupResult[T, R]{
-		jobCapacity:   jobCapacity,
+		jobCapacity:   len(orderedJobs),
 		err:           err,
 		ctxErr:        ctx.Err(),
 		timedOut:      errors.Is(err, context.DeadlineExceeded),
 		processedJobs: orderedJobs,
 	}
-}
-
-func (p ParallelMap[T, R]) newPublisher(jobCount int) (chan Job[T, R], int) {
-	bufferLength := jobCount
-	return make(chan Job[T, R], bufferLength), bufferLength
 }
 
 func (p ParallelMap[T, R]) executor(ctx context.Context, job Job[T, R], transform MapTransform[T, R]) (Job[T, R], error) {
