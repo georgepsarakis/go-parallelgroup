@@ -112,7 +112,6 @@ func (p ParallelMap[T, R]) Map(ctx context.Context, input []T, fn MapTransform[T
 func (p ParallelMap[T, R]) runGroup(ctx context.Context, input []T, fn MapTransform[T, R]) GroupResult[T, R] {
 	grp := NewGroup[T, R](ctx, p.Concurrency())
 	grp.FailFast = p.opts.failFast
-	ctx = grp.Context()
 
 	return grp.All(input, func(ctx context.Context, job Job[T, R]) (Job[T, R], error) {
 		return p.executor(ctx, job, fn)
