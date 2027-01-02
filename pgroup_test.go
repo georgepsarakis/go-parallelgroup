@@ -18,11 +18,12 @@ func TestParallelMap_Map(t *testing.T) {
 		fn    func(T) (R, error)
 	}
 	type testCase[T any, R any] struct {
-		name    string
-		p       ParallelMap[T, R]
-		args    args[T, R]
-		want    []R
-		wantErr bool
+		name               string
+		p                  ParallelMap[T, R]
+		args               args[T, R]
+		want               []R
+		wantErr            bool
+		wantErrContainsMsg string
 	}
 	tests := []testCase[string, string]{
 		{
@@ -112,6 +113,32 @@ func TestParallelMap_Map(t *testing.T) {
 			},
 			want: nil,
 		},
+		{
+			name: "hash strings with SHA1 - concurrency=3 - panic",
+			p:    NewParallelMap[string, string](WithConcurrency(3)),
+			args: args[string, string]{
+				input: []string{"a", "b", "c", "d", "e", "f"},
+				fn: func(s string) (string, error) {
+					panic("something went wrong")
+				},
+			},
+			wantErr:            true,
+			wantErrContainsMsg: "panic: something went wrong",
+		},
+		{
+			name: "hash strings with SHA1 - concurrency=3 - panic - custom panic handler",
+			p: NewParallelMap[string, string](WithConcurrency(3), WithPanicHandler(func(p any) error {
+				return fmt.Errorf("goroutine panic: %v", p)
+			})),
+			args: args[string, string]{
+				input: []string{"a", "b", "c", "d", "e", "f"},
+				fn: func(s string) (string, error) {
+					panic("something went wrong")
+				},
+			},
+			wantErr:            true,
+			wantErrContainsMsg: "goroutine panic: something went wrong",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -121,6 +148,7 @@ func TestParallelMap_Map(t *testing.T) {
 			t.Logf("duration: %v", time.Since(start))
 			if tt.wantErr {
 				assert.Error(t, res.GroupError)
+				assert.ErrorContains(t, res.GroupError, tt.wantErrContainsMsg)
 			}
 			assert.Equal(t, tt.want, res.Ordered)
 		})

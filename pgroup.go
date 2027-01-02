@@ -3,16 +3,22 @@ package pgroup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 )
 
 type Options struct {
-	concurrency uint
-	failFast    bool
+	concurrency  uint
+	failFast     bool
+	panicHandler func(p any) error
 }
 
+// Option is a functional option for configuring a job Group.
 type Option func(*Options)
 
+// WithConcurrency sets the limit for concurrent goroutine execution.
+// Passing a non-positive integer will set concurrency to 1, effectively
+// resulting in sequential execution.
 func WithConcurrency(c int) Option {
 	return func(o *Options) {
 		if c <= 0 {
@@ -22,10 +28,32 @@ func WithConcurrency(c int) Option {
 	}
 }
 
+// WithFailFast configures the group behavior to stop all remaining execution,
+// as soon as the first error is encountered. When set to true,
+// the group context is cancelled and all goroutines will stop execution before
+// processing the next chunk element.
 func WithFailFast(b bool) Option {
 	return func(o *Options) {
 		o.failFast = b
 	}
+}
+
+// WithPanicHandler configures a transformation function
+// that is used in deferred recovery from panics to
+// propagate the panic as an error.
+// If not set, the default `DefaultPanicHandler` is used.
+// Panics can be differentiated from other errors
+// with `error.Is(err, ErrPanic)`.
+func WithPanicHandler(fn func(any) error) Option {
+	return func(o *Options) {
+		o.panicHandler = fn
+	}
+}
+
+var ErrPanic = errors.New("panic")
+
+func DefaultPanicHandler(p any) error {
+	return fmt.Errorf("%w: %v", ErrPanic, p)
 }
 
 type ParallelMap[T any, R any] struct {
@@ -38,8 +66,9 @@ func (p ParallelMap[T, R]) Concurrency() int {
 
 func NewParallelMap[T any, R any](opts ...Option) ParallelMap[T, R] {
 	o := Options{
-		concurrency: 1,
-		failFast:    false,
+		concurrency:  1,
+		failFast:     false,
+		panicHandler: DefaultPanicHandler,
 	}
 	for _, opt := range opts {
 		opt(&o)
@@ -64,47 +93,38 @@ func (p ParallelMap[T, R]) Map(ctx context.Context, input []T, fn MapTransform[T
 	collection := slices.Clone(input)
 	gr := p.runGroup(ctx, collection, fn)
 	mr := MapResult[R]{
-		ContextError: gr.ctxErr,
-		IsTimeout:    gr.timedOut,
-		IsCompleted:  gr.err == nil,
-		GroupError:   gr.err,
+		ContextError: gr.CtxErr,
+		IsTimeout:    gr.IsTimedOut,
+		IsCompleted:  gr.Err == nil,
+		GroupError:   gr.Err,
 	}
-	orderedChunkResults := make([][]R, gr.jobCapacity)
-	orderedChunkErrors := make([][]TransformError, gr.jobCapacity)
-	for i := range gr.processedJobs {
-		orderedChunkResults[i] = gr.processedJobs[i].Result
-		orderedChunkErrors[i] = gr.processedJobs[i].Errors
+	orderedChunkResults := make([][]R, gr.JobCapacity)
+	orderedChunkErrors := make([][]TransformError, gr.JobCapacity)
+	for i := range gr.Ordered {
+		orderedChunkResults[i] = gr.Ordered[i].Result
+		orderedChunkErrors[i] = gr.Ordered[i].Errors
 	}
 	mr.Ordered = slices.Concat(orderedChunkResults...)
 	mr.MapErrors = slices.Concat(orderedChunkErrors...)
 	return mr
 }
 
-type groupResult[T any, R any] struct {
-	jobCapacity   int
-	err           error
-	ctxErr        error
-	timedOut      bool
-	processedJobs []Job[T, R]
-}
-
-func (p ParallelMap[T, R]) runGroup(ctx context.Context, input []T, fn MapTransform[T, R]) groupResult[T, R] {
+func (p ParallelMap[T, R]) runGroup(ctx context.Context, input []T, fn MapTransform[T, R]) GroupResult[T, R] {
 	grp := NewGroup[T, R](ctx, p.Concurrency())
 	grp.FailFast = p.opts.failFast
+	ctx = grp.Context()
 
-	orderedJobs, err := grp.All(input, func(ctx context.Context, job Job[T, R]) (Job[T, R], error) {
+	return grp.All(input, func(ctx context.Context, job Job[T, R]) (Job[T, R], error) {
 		return p.executor(ctx, job, fn)
 	})
-	return groupResult[T, R]{
-		jobCapacity:   len(orderedJobs),
-		err:           err,
-		ctxErr:        ctx.Err(),
-		timedOut:      errors.Is(err, context.DeadlineExceeded),
-		processedJobs: orderedJobs,
-	}
 }
 
-func (p ParallelMap[T, R]) executor(ctx context.Context, job Job[T, R], transform MapTransform[T, R]) (Job[T, R], error) {
+func (p ParallelMap[T, R]) executor(ctx context.Context, job Job[T, R], transform MapTransform[T, R]) (processedJob Job[T, R], err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = p.opts.panicHandler(r)
+		}
+	}()
 	rc := make([]R, 0, len(job.Input))
 	for i := range job.Input {
 		select {
