@@ -21,6 +21,14 @@ type Job[T any, R any] struct {
 	FailFast   bool
 }
 
+func (j Job[T, R]) NewTransformError(err error, inputIndex int) TransformError {
+	return TransformError{
+		LocalIndex: inputIndex,
+		Err:        err,
+		GroupIndex: j.GroupIndex,
+	}
+}
+
 func NewJob[T any, R any](groupIndex int, chunk []T) Job[T, R] {
 	return Job[T, R]{
 		GroupIndex: groupIndex,

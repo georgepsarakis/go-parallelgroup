@@ -119,7 +119,7 @@ func (p ParallelMap[T, R]) runGroup(ctx context.Context, input []T, fn MapTransf
 	})
 }
 
-func (p ParallelMap[T, R]) executor(ctx context.Context, job Job[T, R], transform MapTransform[T, R]) (processedJob Job[T, R], err error) {
+func (p ParallelMap[T, R]) executor(ctx context.Context, job Job[T, R], transform MapTransform[T, R]) (_ Job[T, R], err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = p.opts.panicHandler(r)
@@ -131,17 +131,13 @@ func (p ParallelMap[T, R]) executor(ctx context.Context, job Job[T, R], transfor
 		case <-ctx.Done():
 			return job, ctx.Err()
 		default:
-			r, err := transform(job.Input[i])
-			if err != nil {
-				tfErr := TransformError{
-					LocalIndex: i,
-					Err:        err,
-					GroupIndex: job.GroupIndex,
-				}
+			r, tfErr := transform(job.Input[i])
+			if tfErr != nil {
+				terr := job.NewTransformError(tfErr, i)
 				if job.FailFast {
-					return job, tfErr
+					return job, terr
 				}
-				job.Errors = append(job.Errors, tfErr)
+				job.Errors = append(job.Errors, terr)
 			}
 			rc = append(rc, r)
 		}

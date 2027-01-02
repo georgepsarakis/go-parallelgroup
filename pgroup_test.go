@@ -3,6 +3,7 @@ package pgroup
 import (
 	"context"
 	"crypto/sha1"
+	"errors"
 	"fmt"
 	"io"
 	"testing"
@@ -22,6 +23,7 @@ func TestParallelMap_Map(t *testing.T) {
 		p                  ParallelMap[T, R]
 		args               args[T, R]
 		want               []R
+		wantMapErrors      []TransformError
 		wantErr            bool
 		wantErrContainsMsg string
 	}
@@ -139,6 +141,52 @@ func TestParallelMap_Map(t *testing.T) {
 			wantErr:            true,
 			wantErrContainsMsg: "goroutine panic: something went wrong",
 		},
+		{
+			name: "hash strings with SHA1 - concurrency=3 - transformation error - failfast=false",
+			p:    NewParallelMap[string, string](WithConcurrency(3)),
+			args: args[string, string]{
+				input: []string{"a", "b", "c", "d", "e", "f"},
+				fn: func(s string) (string, error) {
+					if s == "b" {
+						return "", fmt.Errorf("could not hash %q", s)
+					}
+					return fmt.Sprintf("%x", sha1.Sum([]byte(s))), nil
+				},
+			},
+			want: []string{
+				"86f7e437faa5a7fce15d1ddcb9eaeaea377667b8",
+				"",
+				"84a516841ba77a5b4648de2cd0dfcb30ea46dbb4",
+				"3c363836cf4e16666669a25da280a1865c2d2874",
+				"58e6b3a414a1e090dfc6029add0f3555ccba127f",
+				"4a0a19218e082a343a1b17e5333409af9d98f0f5",
+			},
+			wantMapErrors: []TransformError{
+				{
+					Err:        errors.New(`could not hash "b"`),
+					LocalIndex: 1,
+					GroupIndex: 0,
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "hash strings with SHA1 - concurrency=3 - transformation error - failfast=true",
+			p:    NewParallelMap[string, string](WithConcurrency(3), WithFailFast(true)),
+			args: args[string, string]{
+				input: []string{"a", "b", "c", "d", "e", "f"},
+				fn: func(s string) (string, error) {
+					if s == "b" {
+						return "", fmt.Errorf("could not hash %q", s)
+					}
+					return fmt.Sprintf("%x", sha1.Sum([]byte(s))), nil
+				},
+			},
+			want:               nil,
+			wantMapErrors:      nil,
+			wantErr:            true,
+			wantErrContainsMsg: `could not hash "b"`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,6 +198,7 @@ func TestParallelMap_Map(t *testing.T) {
 				assert.Error(t, res.GroupError)
 				assert.ErrorContains(t, res.GroupError, tt.wantErrContainsMsg)
 			}
+			assert.Equal(t, tt.wantMapErrors, res.MapErrors)
 			assert.Equal(t, tt.want, res.Ordered)
 		})
 	}
