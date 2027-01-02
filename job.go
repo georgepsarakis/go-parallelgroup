@@ -29,20 +29,6 @@ func NewJob[T any, R any](groupIndex int, chunk []T) Job[T, R] {
 	}
 }
 
-type TransformError struct {
-	Err        error
-	LocalIndex int
-	GroupIndex int
-}
-
-func (e TransformError) Error() string {
-	return fmt.Sprintf("JobError[%d]: %v", e.LocalIndex, e.Err)
-}
-
-func (e TransformError) Unwrap() error {
-	return e.Err
-}
-
 type Group[T any, R any] struct {
 	g           *errgroup.Group
 	FailFast    bool
@@ -81,24 +67,11 @@ func (grp Group[T, R]) Jobs(input []T) JobCollection[T, R] {
 	return jobs
 }
 
-func (grp Group[T, R]) TotalChunks(inputSize int) int {
-	chunkSize := grp.chunkSize(inputSize)
-	if inputSize%chunkSize == 0 {
-		return inputSize / chunkSize
-	}
-	return 1 + inputSize/chunkSize
-}
-
-func (grp Group[T, R]) chunkSize(inputSize int) int {
-	c := int(math.Ceil(float64(inputSize) / float64(grp.concurrency)))
-	if c < 1 {
-		c = 1
-	}
-	return c
-}
-
 func (grp Group[T, R]) enumeratedChunks(input []T) iter.Seq2[int, []T] {
-	chunkSize := grp.chunkSize(len(input))
+	chunkSize := int(math.Ceil(float64(len(input)) / float64(grp.concurrency)))
+	if chunkSize < 1 {
+		chunkSize = 1
+	}
 	return ChunkEnumeration[T](input, chunkSize)
 }
 
@@ -142,13 +115,12 @@ func (grp Group[T, R]) All(input []T, exec JobExecutor[T, R]) GroupResult[T, R] 
 	for j := range ch {
 		orderedJobs = append(orderedJobs, j)
 	}
-	processedJobs := grp.Ordered(orderedJobs)
 	return GroupResult[T, R]{
 		JobCapacity: len(orderedJobs),
 		Err:         err,
 		CtxErr:      grp.groupCtx.Err(),
 		IsTimedOut:  errors.Is(err, context.DeadlineExceeded),
-		Ordered:     processedJobs,
+		Ordered:     orderedJobs.Ordered(),
 	}
 }
 
@@ -162,10 +134,24 @@ type GroupResult[T any, R any] struct {
 
 type JobCollection[T any, R any] []Job[T, R]
 
-func (grp Group[T, R]) Ordered(processedJobs JobCollection[T, R]) JobCollection[T, R] {
-	processedJobs = slices.Clone(processedJobs)
-	slices.SortStableFunc(processedJobs, func(a, b Job[T, R]) int {
+func (jc JobCollection[T, R]) Ordered() JobCollection[T, R] {
+	jc = slices.Clone(jc)
+	slices.SortStableFunc(jc, func(a, b Job[T, R]) int {
 		return cmp.Compare(a.GroupIndex, b.GroupIndex)
 	})
-	return processedJobs
+	return jc
+}
+
+type TransformError struct {
+	Err        error
+	LocalIndex int
+	GroupIndex int
+}
+
+func (e TransformError) Error() string {
+	return fmt.Sprintf("JobError[%d]: %v", e.LocalIndex, e.Err)
+}
+
+func (e TransformError) Unwrap() error {
+	return e.Err
 }
